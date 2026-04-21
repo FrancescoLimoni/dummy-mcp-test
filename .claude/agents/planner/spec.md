@@ -34,11 +34,12 @@
 |---|---|---|
 | `IDLE` | No session | No active plan. Session file absent or status `complete`. |
 | `P1` | Requirements Gathering | Collecting context via `grill-me` skill |
-| `P2` | Design Review | Reviewing plan draft for gaps and logic issues |
+| `P2` | Design Review | Analyzing plan for errors, gaps, ambiguities, risks; guided resolution |
 | `P3` | PRD Writing | Writing the enriched PRD via `write-a-prd` skill |
 | `P3_APPROVED` | PRD Approved | PRD published on GitHub, awaiting user confirmation to proceed to issues |
 | `P4` | Issues Decomposition | Creating GitHub issues via `prd-to-issues` skill |
-| `COMPLETE` | Plan Complete | All issues created, summary printed, lock released |
+| `P5` | Commit & Push | Committing planner artifacts and pushing branch to remote |
+| `COMPLETE` | Plan Complete | All artifacts committed, pushed, summary printed, lock released |
 | `PAUSED` | Paused | Session suspended. File tracks `current_phase` for resume. |
 
 ---
@@ -52,14 +53,15 @@
 | `IDLE` | `/3D-planner:start` | `P1` | Create session file, acquire lock, begin `grill-me` |
 | `IDLE` (file with status `complete`) | `/3D-planner:start` | `P1` | New session file, acquire lock, begin `grill-me` |
 | `P1` | User confirms Requirements Summary | `P2` | Auto-generate `plan_name`, present plan draft, start review loop |
-| `P2` | `/3D-planner:review-done` | `P3` | Close review, begin PRD writing (skill: `write-a-prd`) |
+| `P2` | All findings resolved + user chooses "proceed" or `/3D-planner:review-done` | `P3` | Close review, begin PRD writing (skill: `write-a-prd`) |
 | `P3` | `/3D-planner:approve-prd` | `P3_APPROVED` | Lock PRD, publish to GitHub |
-| `P3_APPROVED` | User confirms "proceed with issues" | `P4` | Begin issue decomposition (skill: `prd-to-issues`) |
-| `P4` | All issues created | `COMPLETE` | Print summary, release lock (`locked_by: null`) |
+| `P3_APPROVED` | User confirms "proceed with issues" | `P4` | Create branch (`planner/<plan-slug>`), begin issue decomposition (skill: `prd-to-issues`) |
+| `P4` | All issues created | `P5` | Present changes summary, request commit & push authorization |
+| `P5` | User authorizes commit & push | `COMPLETE` | Commit, push, print summary, release lock (`locked_by: null`) |
 
 ### `/3D-planner:pause`
 
-Available in any active state (`P1`, `P2`, `P3`, `P3_APPROVED`, `P4`).
+Available in any active state (`P1`, `P2`, `P3`, `P3_APPROVED`, `P4`, `P5`).
 
 | Current State | Next State | Action |
 |---|---|---|
@@ -85,7 +87,7 @@ Available in any active state (`P1`, `P2`, `P3`, `P3_APPROVED`, `P4`).
 | `IDLE` | — | Error: no active plan |
 | `COMPLETE` | — | Error: plan already complete |
 
-Abort does **NOT** clean up GitHub artifacts (issues, PRD). Whatever was published stays.
+Abort does **NOT** clean up GitHub artifacts (issues, PRD) or the branch. Whatever was published stays.
 
 ### `/3D-planner:clarify`
 
@@ -106,7 +108,7 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
 |---|---|---|
 | `P1`, `P2`, `P3` | None | Error: no finalized artifacts to clarify |
 | `P3_APPROVED` | B (PRD) | **→ `P3`** (PRD reopened, requires new `/3D-planner:approve-prd`) |
-| `P4` | A (issue), B (PRD) | None (surgical edit, flags affected items) |
+| `P4`, `P5` | A (issue), B (PRD) | None (surgical edit, flags affected items) |
 | `COMPLETE` | A (issue), B (PRD) | None (surgical edit, flags affected items) |
 | `PAUSED` | None | Error: session paused, use `/3D-planner:resume` first |
 
@@ -119,9 +121,10 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
 | Any active | `/3D-planner:start` | Error: session already active. Use `/3D-planner:abort` to terminate. |
 | `IDLE` | Any command except `/3D-planner:start` | Error: no active session. Use `/3D-planner:start`. |
 | `P1` | `/3D-planner:review-done` | Error: complete requirements gathering first. |
+| `P2` (findings unresolved) | `/3D-planner:review-done` | Error: resolve all findings in the current round before closing the review. |
 | `P1`, `P2` | `/3D-planner:approve-prd` | Error: PRD not written yet. |
 | `P3` | `/3D-planner:review-done` | Error: review already closed. |
-| `P4`, `COMPLETE` | `/3D-planner:review-done`, `/3D-planner:approve-prd` | Error: phase already passed. |
+| `P4`, `P5`, `COMPLETE` | `/3D-planner:review-done`, `/3D-planner:approve-prd` | Error: phase already passed. |
 | `COMPLETE` | `/3D-planner:pause` | Error: plan complete, nothing to pause. |
 
 ---
@@ -132,8 +135,9 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
 
 ```json
 {
-  "plan_name": null,
+  "plan_name": "auth-middleware-rewrite",
   "owner": "francesco.limoni",
+  "branch": null,
   "status": "active",
   "current_phase": "P3",
 
@@ -154,7 +158,9 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
       "status": "complete",
       "started_at": "2026-04-21T10:45:00Z",
       "completed_at": "2026-04-21T12:00:00Z",
-      "review_rounds": 3
+      "review_rounds": 3,
+      "current_round_findings": 0,
+      "current_round_resolved": 0
     },
     "P3": {
       "status": "active",
@@ -168,6 +174,12 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
       "started_at": null,
       "completed_at": null,
       "issues": []
+    },
+    "P5": {
+      "status": "pending",
+      "started_at": null,
+      "completed_at": null,
+      "commit_sha": null
     }
   }
 }
@@ -179,8 +191,9 @@ Agent asks: "What do you want to clarify?" and offers the available sub-flows fo
 |---|---|---|
 | `plan_name` | string \| null | Auto-generated from P1 context. `null` during P1, populated at P1→P2 transition. |
 | `owner` | string | Who created the session (set at `/3D-planner:start`) |
+| `branch` | string \| null | Git branch created at `P3_APPROVED → P4` transition. Convention: `planner/<plan-slug>` where `plan-slug` is a short kebab-case identifier auto-generated from the approved plan. `null` until branch is created. |
 | `status` | `active` \| `paused` \| `complete` | Global session status |
-| `current_phase` | `P1` \| `P2` \| `P3` \| `P3_APPROVED` \| `P4` \| `COMPLETE` | Current state in the state machine |
+| `current_phase` | `P1` \| `P2` \| `P3` \| `P3_APPROVED` \| `P4` \| `P5` \| `COMPLETE` | Current state in the state machine |
 | `created_at` | ISO timestamp | Session creation |
 | `updated_at` | ISO timestamp | Last update (any transition) |
 
@@ -208,10 +221,13 @@ Lock is **advisory**. Enforcement is lazy — checked only at `/3D-planner:resum
 
 | Phase | Field | Type | Description |
 |---|---|---|---|
-| P2 | `review_rounds` | number | How many review cycles were completed |
+| P2 | `review_rounds` | number | How many analysis cycles were completed |
+| P2 | `current_round_findings` | number | Total findings in current analysis round |
+| P2 | `current_round_resolved` | number | Findings resolved so far in current round |
 | P3 | `prd_url` | string \| null | Published PRD URL on GitHub |
 | P3 | `approved_at` | ISO timestamp \| null | When `/3D-planner:approve-prd` was issued |
 | P4 | `issues` | array | `[{ "number": 12, "url": "...", "title": "..." }]` |
+| P5 | `commit_sha` | string \| null | SHA of the commit created at push |
 
 ### Field Update Map
 
@@ -219,15 +235,17 @@ Lock is **advisory**. Enforcement is lazy — checked only at `/3D-planner:resum
 |---|---|
 | `/3D-planner:start` | File created. `owner`, `locked_by`, `locked_at`, `status: active`, `current_phase: P1`, `P1.status: active`, `P1.started_at` |
 | Confirm requirements | `plan_name` (auto-generated), `current_phase: P2`, `P1.status: complete`, `P1.completed_at`, `P2.status: active`, `P2.started_at` |
-| `/3D-planner:review-done` | `current_phase: P3`, `P2.status: complete`, `P2.completed_at`, `P3.status: active`, `P3.started_at` |
+| `/3D-planner:review-done` or user confirms proceed | `current_phase: P3`, `P2.status: complete`, `P2.completed_at`, `P2.current_round_findings: 0`, `P2.current_round_resolved: 0`, `P3.status: active`, `P3.started_at` |
+| P2 re-review (user chooses Option A) | `P2.review_rounds` incremented, `P2.current_round_findings` reset, `P2.current_round_resolved: 0` |
 | `/3D-planner:approve-prd` | `current_phase: P3_APPROVED`, `P3.status: complete`, `P3.completed_at`, `P3.prd_url`, `P3.approved_at` |
-| Confirm proceed issues | `current_phase: P4`, `P4.status: active`, `P4.started_at` |
-| Issues complete | `current_phase: COMPLETE`, `status: complete`, `P4.status: complete`, `P4.completed_at`, `P4.issues`, `locked_by: null`, `locked_at: null` |
+| Confirm proceed issues | Branch created. `branch` (auto-generated `planner/<plan-slug>`), `current_phase: P4`, `P4.status: active`, `P4.started_at` |
+| Issues complete | `current_phase: P5`, `P4.status: complete`, `P4.completed_at`, `P4.issues`, `P5.status: active`, `P5.started_at` |
+| User authorizes commit & push | `current_phase: COMPLETE`, `status: complete`, `P5.status: complete`, `P5.completed_at`, `P5.commit_sha`, `locked_by: null`, `locked_at: null` |
 | `/3D-planner:pause` | `status: paused`, `updated_at` |
 | `/3D-planner:resume` | `status: active`, `locked_by`, `locked_at`, `updated_at` |
 | `/3D-planner:abort` | **File deleted** |
 | `/3D-planner:clarify` B from `P3_APPROVED` | `current_phase: P3`, `P3.status: active`, `P3.completed_at: null`, `P3.approved_at: null` |
-| `/3D-planner:clarify` B from `P4`/`COMPLETE` | `P3.prd_url` if changed, `updated_at` |
+| `/3D-planner:clarify` B from `P4`/`P5`/`COMPLETE` | `P3.prd_url` if changed, `updated_at` |
 | `/3D-planner:clarify` A | `P4.issues` updated if issue modified, `updated_at` |
 
 ---
@@ -250,18 +268,55 @@ Lock is **advisory**. Enforcement is lazy — checked only at `/3D-planner:resum
 
 ---
 
-### Phase 2 — Design Review Loop
+### Phase 2 — Design Review
 
-**Goal:** Validate the plan draft for errors, logic gaps, and missing requirements.
+**Goal:** Validate the plan draft for errors, logic gaps, ambiguities, and risks through structured analysis and guided resolution.
 
 **Procedure:**
-1. Agent presents the current plan draft
-2. Agent reviews for: missing or ambiguous requirements, logical contradictions, gaps between stages, unclear acceptance criteria
-3. Agent surfaces findings as review notes
-4. User can revise, respond to, or dismiss each note
-5. Loop repeats automatically after each revision round
 
-**Exit condition:** User types `/3D-planner:review-done`.
+#### Step 1 — Analysis
+
+Agent reads the complete plan and produces four categorized lists:
+
+| Category | Prefix | Description |
+|---|---|---|
+| Errors | `ERR-$n` | Factual mistakes, contradictions, incorrect references |
+| Logic Gaps | `GAP-$n` | Missing steps, incomplete flows, unconnected dependencies |
+| Ambiguities | `AMB-$n` | Vague requirements, undefined terms, unclear scope boundaries |
+| Risks | `RISK-$n` | Technical risks, dependency risks, feasibility concerns |
+
+Agent presents a summary of all findings grouped by category with id and title for each item.
+
+**Gate:** User approves to start resolution.
+
+#### Step 2 — Guided Resolution
+
+Agent presents findings **one at a time** in this format:
+
+```
+[TYPE-$n] Title
+───────────────────────────
+Problem:    Description of the issue
+Suggestion: Agent's recommended resolution
+```
+
+For each finding the user can:
+- **Accept** the suggestion
+- **Modify** — provide an alternative resolution
+- **Dismiss** — skip the finding with justification
+
+Agent applies the accepted/modified resolution to the plan and moves to the next finding.
+
+#### Step 3 — Resolution Complete Gate
+
+When all findings are resolved, the agent presents a resolution summary and asks:
+
+- **Option A — Re-review:** Run a new analysis round on the updated plan (loops back to Step 1, increments `review_rounds`)
+- **Option B — Proceed to PRD:** Transition to Phase 3
+
+`/3D-planner:review-done` is equivalent to Option B and can be used at any point after all findings in the current round are resolved.
+
+**Exit condition:** User chooses Option B or types `/3D-planner:review-done` (only valid when all findings in the current round are resolved).
 
 ---
 
@@ -297,7 +352,7 @@ The user may:
 - Use `/3D-planner:pause` to suspend and return later
 - Confirm readiness to proceed (transitions to P4)
 
-**Gate:** Explicit user confirmation (natural language) authorizes transition to P4.
+**Gate:** Explicit user confirmation (natural language) authorizes transition to P4. At this point the agent creates the git branch (`planner/<plan-slug>`) from current HEAD — the slug is a short kebab-case name auto-generated from the approved plan (e.g., `planner/auth-middleware-rewrite`).
 
 ---
 
@@ -312,21 +367,42 @@ The user may:
 2. Decomposes into vertical slices — each issue covers a complete thin slice of functionality end-to-end
 3. Each issue is created on GitHub with: Title, Description, Acceptance criteria, Labels, Linked milestone
 
-**Exit condition:** All issues successfully created on GitHub.
+**Exit condition:** All issues successfully created on GitHub. Automatic transition to P5.
+
+---
+
+### Phase 5 — Commit & Push
+
+**Goal:** Commit all planner artifacts to the branch and push to remote.
+
+**Procedure:**
+1. Agent presents a summary of all changes made during the session:
+   - Branch name
+   - Files created or modified (session file, PRD, any local artifacts)
+   - GitHub artifacts published (PRD issue, decomposed issues)
+2. Agent proposes a commit message
+3. **Gate:** User authorizes commit and push in natural language
+4. Agent commits all changes to the planner branch and pushes to remote
+5. Agent records `commit_sha` in the session file
+
+**Gate:** Explicit user authorization (natural language) for commit and push. The agent must **never** commit or push without this authorization.
+
+**Exit condition:** Commit and push completed successfully. Automatic transition to COMPLETE.
 
 ---
 
 ### Close — Plan Complete
 
-Automatic after Phase 4 exit condition is met.
+Automatic after Phase 5 exit condition is met.
 
 1. Agent prints a wrap-up summary in terminal:
    - Plan name and goal
+   - Branch name and commit SHA
    - List of all GitHub issues created with links
    - Phases completed with timestamps
    - Owner who ran the planner
 2. Session status set to `complete`, lock released (`locked_by: null`)
-3. Agent prints: "Planner closed. All issues have been published to GitHub."
+3. Agent prints: "Planner closed. All artifacts committed and pushed. Issues published to GitHub."
 
 Terminal output only — no GitHub issue for the summary.
 
@@ -360,8 +436,9 @@ Terminal output only — no GitHub issue for the summary.
 
 - Section headers `### Phase X — ...` for each work block
 - List of file paths touched
-- Issue table only at close of Phase 4 (columns: **Issue** | **Title** | **Depends On** | **Notes**)
-- Terminal summary at close (Phase Complete)
+- Issue table at close of Phase 4 (columns: **Issue** | **Title** | **Depends On** | **Notes**)
+- Commit summary at close of Phase 5 (branch, SHA, files)
+- Terminal summary at close (Plan Complete)
 - Always print a summary when transitioning between phases
 - Track timestamps for every phase start and completion
 

@@ -8,9 +8,9 @@ description: Amend a specific GitHub issue or the published PRD without restarti
 ## Effect
 Opens a clarification flow. Agent asks "What do you want to clarify?" and offers the sub-flows available for the current state:
 
-**Sub-flow A — Specific GitHub Issue:** Edit the issue directly on GitHub. Change is logged and confirmed with the user before applying. Available from `P4` and `COMPLETE`.
+**Sub-flow A — Specific GitHub Issue:** Edit the issue directly on GitHub. Change is logged and confirmed with the user before applying. Available from `P4`, `P5`, and `COMPLETE`.
 
-**Sub-flow B — The PRD:** Reopen the PRD, make the amendment, re-publish to GitHub, flag any existing issues that may be affected. Available from `P3_APPROVED`, `P4`, and `COMPLETE`. When used from `P3_APPROVED`, the state returns to `P3` and a new `/3D-planner:approve-prd` is required.
+**Sub-flow B — The PRD:** Reopen the PRD, make the amendment, re-publish to GitHub, flag any existing issues that may be affected. Available from `P3_APPROVED`, `P4`, `P5`, and `COMPLETE`. When used from `P3_APPROVED`, the state returns to `P3` and a new `/3D-planner:approve-prd` is required.
 
 No destructive changes are made without explicit user confirmation.
 
