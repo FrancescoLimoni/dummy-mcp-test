@@ -1,0 +1,8 @@
+{
+    "mcpServers": {
+      "3d-manager": {
+        "type": "http",
+        "url": "http://localhost:3000/mcp"
+      }
+    }
+  }

@@ -1,0 +1,3 @@
+- [Project Context](project_context.md) — area, team, stack, obiettivi
+- [User Profile](user.md) — preferenze collaborazione
+- [Feedback](feedback.md) — approcci validati e da evitare
